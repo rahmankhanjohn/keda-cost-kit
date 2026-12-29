@@ -39,11 +39,16 @@ spec:
             - name: grpc
               containerPort: 6000
           readinessProbe:
-            tcpSocket: { port: 6000 }
+            tcpSocket:
+              port: 6000
             initialDelaySeconds: 3
           resources:
-            requests: { cpu: 50m, memory: 64Mi }
-            limits: { cpu: 200m, memory: 128Mi }
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
 ---
 apiVersion: v1
 kind: Service
