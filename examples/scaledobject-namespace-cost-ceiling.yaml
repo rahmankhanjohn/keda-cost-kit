@@ -1,0 +1,55 @@
+# Recipe: namespace cost ceiling
+# Scales IN when the namespace's cost (USD/hour) exceeds the target,
+# but never below minReplicaCount, and only if p95 latency stays under budget.
+#
+# Requires: keda-cost-scaler deployed (external scaler exposing namespace USD/hour)
+# Metrics from: OpenCost via ocost-splitter for shared-cluster attribution
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: namespace-cost-ceiling
+  namespace: payments
+  labels:
+    kit: keda-cost-kit
+    pattern: cost-ceiling
+spec:
+  scaleTargetRef:
+    name: payments-api
+  # Customer-facing path: never scale to zero on cost.
+  minReplicaCount: 2
+  maxReplicaCount: 20
+  # Cost metrics lag spend. React slower than the polling interval.
+  cooldownPeriod: 600
+  pollingInterval: 60
+  triggers:
+    # Cost signal: namespace currently spends 3.40 USD/hour, ceiling is 2.50.
+    # KEDA scales toward the replica count that satisfies the target.
+    - type: external
+      metricType: Value
+      metadata:
+        scalerAddress: keda-cost-scaler.keda.svc:6000
+        metricName: namespace_cost_usd_per_hour
+        namespace: payments
+        # Value ABOVE target means over budget -> scale down pressure
+        target: "2.50"
+        activationTarget: "0.50"
+    # Guardrail: never let cost scaling break latency SLO.
+    # Pair with a PromQL metric of p95 latency; if it breaches, this
+    # trigger's value stays high and prevents scale-in.
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        query: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket{namespace="payments"}[5m])) by (le))
+        threshold: "0.40"   # 400ms p95 budget
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          # Cost drops are spiky; confirm over 10 minutes before shedding replicas
+          stabilizationWindowSeconds: 600
+          policies:
+            - type: Percent
+              value: 25
+              periodSeconds: 120

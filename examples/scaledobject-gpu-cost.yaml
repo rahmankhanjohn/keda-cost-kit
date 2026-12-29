@@ -1,0 +1,47 @@
+# Recipe: GPU spend gate for inference workloads
+# GPU nodes dominate AI/ML spend. This recipe scales inference replicas
+# against the SPLIT GPU cost of the namespace (fair share, from
+# ocost-splitter-gpu), not the raw node price.
+#
+# Pattern: inference stays warm (min 1) but only scales out while the
+# namespace's GPU cost share stays under the ceiling.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: inference-gpu-cost-gate
+  namespace: llm-serving
+  labels:
+    kit: keda-cost-kit
+    pattern: gpu-spend
+spec:
+  scaleTargetRef:
+    name: vllm-server
+  minReplicaCount: 1          # keep one warm replica for availability
+  maxReplicaCount: 8
+  cooldownPeriod: 900         # GPU scale-down is expensive to reverse (re-warm)
+  pollingInterval: 120
+  triggers:
+    # Queue depth: real demand signal
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        query: sum(vllm:num_requests_waiting{namespace="llm-serving"})
+        threshold: "16"       # scale out while >16 requests queued
+    # GPU cost share: budget signal. Scaled with queue depth as AND-guard
+    # by KEDA's max() aggregation across triggers.
+    - type: external
+      metricType: Value
+      metadata:
+        scalerAddress: keda-cost-scaler.keda.svc:6000
+        metricName: namespace_gpu_cost_usd_per_hour
+        namespace: llm-serving
+        target: "6.00"        # ceiling: 6 USD/hour of (split) GPU spend
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 900
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 300

@@ -1,0 +1,44 @@
+# TriggerAuthentication + scaler wiring for the OpenCost-backed external scaler.
+# The scaler reads OpenCost's allocation API and exposes namespace USD/hour
+# as a KEDA external metric. See keda-cost-scaler for the scaler image.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keda-cost-scaler
+  namespace: keda
+---
+# Read access to OpenCost's API service
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: keda-cost-scaler-opencost-reader
+rules:
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames: ["opencost:9003"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: keda-cost-scaler-opencost-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: keda-cost-scaler-opencost-reader
+subjects:
+  - kind: ServiceAccount
+    name: keda-cost-scaler
+    namespace: keda
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: keda-cost-scaler-auth
+  namespace: keda
+spec:
+  # Scaler runs in-cluster with the SA above; no secrets needed for
+  # an unauthenticated OpenCost deployment. Add podIdentity or secretTargetRef
+  # here if your OpenCost API is behind auth.
+  podIdentity:
+    provider: azure-workload  # or aws-eks / gcp; remove for plain SA usage

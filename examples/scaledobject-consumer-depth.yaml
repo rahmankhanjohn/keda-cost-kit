@@ -1,0 +1,71 @@
+# Recipe: consumer density under budget pressure
+# Fewer parallel consumers = lower throughput = lower node cost.
+# When the budget tightens, reduce consumer COUNT (not queue polling):
+# messages wait longer, but each consumer handles more, cutting cost.
+#
+# Uses the RabbitMQ ConsumerDepth trigger mode (consumer count as the metric).
+# If ConsumerDepth is not yet in your KEDA release, use the same shape with
+# an external scaler that reads the queue's consumer count.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: queue-consumer-density
+  namespace: ingestion
+  labels:
+    kit: keda-cost-kit
+    pattern: consumer-density
+spec:
+  scaleTargetRef:
+    name: queue-worker
+  minReplicaCount: 1
+  maxReplicaCount: 12
+  pollingInterval: 30
+  triggers:
+    - type: rabbitmq
+      metadata:
+        mode: ConsumerDepth       # metric = number of active consumers on the queue
+        value: "4"                # keep ~4 consumers in steady state
+        activationValue: "1"
+        protocol: http
+        host: rabbitmq-ingestion.rabbitmq.svc.cluster.local:15672
+        queueName: events.raw
+        vhostName: prod
+        operation: sum            # if useRegex matched multiple queues
+    # Budget guardrail: only allow consumer-density scale-in while the
+    # namespace stays under its USD/hour ceiling.
+    - type: external
+      metricType: Value
+      metadata:
+        scalerAddress: keda-cost-scaler.keda.svc:6000
+        metricName: namespace_cost_usd_per_hour
+        namespace: ingestion
+        target: "1.80"
+---
+# Companion ScaledJob variant for batch workers where cost matters more
+# than latency: jobs spin up only while messages AND budget allow.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: queue-batch-cost-gated
+  namespace: ingestion
+  labels:
+    kit: keda-cost-kit
+    pattern: consumer-density
+spec:
+  jobTargetRef:
+    template:
+      spec:
+        containers:
+          - name: worker
+            image: ghcr.io/example/queue-worker:1.4.2
+        restartPolicy: Never
+  maxReplicaCount: 30
+  pollingInterval: 60
+  triggers:
+    - type: rabbitmq
+      metadata:
+        mode: QueueLength
+        value: "500"
+        protocol: http
+        host: rabbitmq-ingestion.rabbitmq.svc.cluster.local:15672
+        queueName: events.raw

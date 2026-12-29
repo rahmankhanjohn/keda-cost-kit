@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate YAML syntax
+        run: |
+          pip install yamllint
+          yamllint -d '{extends: default, rules: {line-length: disable, document-start: disable}}' examples/
+
+      - name: Validate Kubernetes manifests
+        run: |
+          curl -sL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -ignore-missing-schemas \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            examples/
+
+      - name: Validate Grafana dashboard JSON
+        run: |
+          python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('dashboards/*.json')]; print('dashboard JSON OK')"
+
+      - name: Check README links resolve
+        run: |
+          # relative links only
+          python3 - <<'EOF'
+          import re, pathlib, sys
+          readme = pathlib.Path('README.md').read_text()
+          missing = []
+          for m in re.finditer(r'\]\((?!https?:|#)([^)#]+)', readme):
+              p = m.group(1).strip()
+              if not (pathlib.Path(p).exists() or pathlib.Path(p + '/').exists()):
+                  missing.append(p)
+          if missing:
+              print('BROKEN LINKS:', missing); sys.exit(1)
+          print('README links OK')
+          EOF

@@ -1,0 +1,177 @@
+{
+  "title": "KEDA Cost Scaling",
+  "uid": "keda-cost-kit",
+  "tags": ["keda", "opencost", "finops", "keda-cost-kit"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "query": "label_values(namespace_cost_usd_per_hour, namespace)",
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Namespace cost (USD/hour) vs. replica count",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": { "drawStyle": "line", "fillOpacity": 12, "lineWidth": 2 }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "replicas" },
+            "properties": [
+              { "id": "unit", "value": "short" },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(namespace_cost_usd_per_hour{namespace=\"$namespace\"})",
+          "legendFormat": "USD/hour"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(kube_deployment_status_replicas{namespace=\"$namespace\"})",
+          "legendFormat": "replicas"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Cost ceiling headroom (target - actual)",
+      "type": "gauge",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 0.25 },
+              { "color": "green", "value": 0.75 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "scalar(keda_cost_target_usd_per_hour{namespace=\"$namespace\"}) - sum(namespace_cost_usd_per_hour{namespace=\"$namespace\"})",
+          "legendFormat": "headroom"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Scaler metric vs. KEDA activity",
+      "type": "timeseries",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 9 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "custom": { "fillOpacity": 8, "lineWidth": 2 } } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "keda_scaler_active{namespace=\"$namespace\", scaler=\"cost\"}",
+          "legendFormat": "active"
+        },
+        {
+          "refId": "B",
+          "expr": "keda_metrics_adapter_scaler_errors{namespace=\"$namespace\"}",
+          "legendFormat": "scaler errors"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Estimated monthly run-rate for namespace",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 9, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(avg_over_time(namespace_cost_usd_per_hour{namespace=\"$namespace\"}[1h])) * 730",
+          "legendFormat": "monthly"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Savings from scale-ins this week (USD)",
+      "type": "stat",
+      "gridPos": { "x": 8, "y": 9, "w": 8, "h": 5 },
+      "description": "Integral of replica-seconds reduction × marginal node cost. Rough but directionally useful for FinOps reviews.",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(namespace_cost_saved_usd_total{namespace=\"$namespace\"}[7d]))",
+          "legendFormat": "saved"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Guardrail: p95 latency (must stay green when cost scales)",
+      "type": "timeseries",
+      "gridPos": { "x": 16, "y": 9, "w": 8, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 0.4 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{namespace=\"$namespace\"}[5m])) by (le))",
+          "legendFormat": "p95"
+        }
+      ]
+    }
+  ]
+}
