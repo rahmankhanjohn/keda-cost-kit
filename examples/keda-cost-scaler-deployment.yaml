@@ -1,0 +1,62 @@
+# Deployment for the keda-cost-scaler engine (this kit's external scaler).
+# One replica serves gRPC :6000 for every ScaledObject in this kit that
+# references scalerAddress: keda-cost-scaler.keda.svc:6000.
+#
+# Flags mirror the configuration reference in the keda-cost-scaler README:
+# https://github.com/rahmankhanjohn/keda-cost-scaler#configuration
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keda-cost-scaler
+  namespace: keda
+  labels:
+    app: keda-cost-scaler
+    kit: keda-cost-kit
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keda-cost-scaler
+  template:
+    metadata:
+      labels:
+        app: keda-cost-scaler
+    spec:
+      serviceAccountName: keda-cost-scaler        # from triggerauth-opencost.yaml
+      containers:
+        - name: scaler
+          # Build and push your own image:
+          #   git clone https://github.com/rahmankhanjohn/keda-cost-scaler
+          #   docker build -t ghcr.io/rahmankhanjohn/keda-cost-scaler:1.0.0 .
+          image: ghcr.io/rahmankhanjohn/keda-cost-scaler:1.0.0
+          args:
+            - --query-endpoint=http://opencost.opencost:9090
+            - --query=sum(opencost_cluster_cpu_cost) by (namespace)
+            - --cost-threshold=2.50          # USD/hour per namespace
+            - --activation-cost=0.50
+            - --group-by=namespace
+          ports:
+            - name: grpc
+              containerPort: 6000
+          readinessProbe:
+            tcpSocket: { port: 6000 }
+            initialDelaySeconds: 3
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keda-cost-scaler
+  namespace: keda
+  labels:
+    app: keda-cost-scaler
+    kit: keda-cost-kit
+spec:
+  selector:
+    app: keda-cost-scaler
+  ports:
+    - name: grpc
+      port: 6000
+      targetPort: 6000

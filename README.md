@@ -11,6 +11,16 @@ KEDA scales on metrics. OpenCost tells you what metrics cost. This kit glues the
 copy-paste `ScaledObject` recipes, a Grafana dashboard, and FinOps guardrail patterns so a
 namespace stops burning money the moment its spend ceiling is hit.
 
+**This repo is the cookbook.** The engine — the Go gRPC external scaler that serves
+USD/hour as a KEDA metric — lives in [keda-cost-scaler](https://github.com/rahmankhanjohn/keda-cost-scaler).
+This kit ships its deployment manifest and everything you wire on top of it.
+
+| | [keda-cost-scaler](https://github.com/rahmankhanjohn/keda-cost-scaler) (engine) | This kit (cookbook) |
+|---|---|---|
+| What it is | gRPC external scaler binary — deploy it | Recipes, dashboard, guardrails — copy them |
+| Contains | Go source, config reference | Runnable YAML + dashboard JSON |
+| Rule of thumb | Always deployed once | One file per scaling pattern |
+
 Part of the [OpenCost](https://github.com/opencost/opencost) ecosystem. Works with:
 
 | Component | Repo |
@@ -38,9 +48,9 @@ exist at this price?"* Cost-aware scaling answers:
 helm install keda kedacore/keda --namespace keda --create-namespace
 kubectl apply -f https://raw.githubusercontent.com/opencost/opencost/develop/kubernetes/opencost.yaml
 
-# 2. Deploy the cost external scaler
-#    (see keda-cost-scaler README for the scaler Deployment + TriggerAuthentication)
+# 2. Deploy the engine: RBAC, scaler Deployment + Service (all in one file)
 kubectl apply -f examples/triggerauth-opencost.yaml
+kubectl apply -f examples/keda-cost-scaler-deployment.yaml
 
 # 3. Apply a recipe — this one scales a workload down when its namespace crosses $2.50/hour
 kubectl apply -f examples/scaledobject-namespace-cost-ceiling.yaml
@@ -53,10 +63,16 @@ kubectl get --raw "/apis/external.metrics.k8s.io/v1beta1?labelSelector=scaler=co
 
 | File | Pattern | What it does |
 |------|---------|--------------|
+| [`keda-cost-scaler-deployment.yaml`](examples/keda-cost-scaler-deployment.yaml) | Engine deploy | Scaler Deployment + Service (gRPC :6000) |
 | [`scaledobject-namespace-cost-ceiling.yaml`](examples/scaledobject-namespace-cost-ceiling.yaml) | Cost ceiling | Scales in when namespace USD/hour > target |
 | [`scaledobject-consumer-depth.yaml`](examples/scaledobject-consumer-depth.yaml) | Consumer density | Fewer parallel RabbitMQ consumers when budget tightens (cost ↔ throughput tradeoff) |
 | [`scaledobject-gpu-cost.yaml`](examples/scaledobject-gpu-cost.yaml) | GPU spend | Scales inference replicas against split GPU cost |
-| [`triggerauth-opencost.yaml`](examples/triggerauth-opencost.yaml) | Auth | TriggerAuthentication wiring for the OpenCost API |
+| [`triggerauth-opencost.yaml`](examples/triggerauth-opencost.yaml) | Auth | RBAC + TriggerAuthentication wiring for the OpenCost API |
+
+Note: the consumer-density recipe also works **without** the cost scaler —
+`ConsumerDepth` is a native RabbitMQ trigger. The cost trigger in that file is
+an optional budget guardrail, which is the general shape of this kit: demand
+signals do the scaling, cost signals do the vetoing.
 
 Full walkthroughs in [`docs/recipes.md`](docs/recipes.md).
 
